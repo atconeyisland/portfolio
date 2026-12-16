@@ -1,68 +1,111 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { AnimatePresence, motion, MotionConfig, useDragControls } from 'framer-motion';
-import Lenis from 'lenis';
-import { experiments, projects, type Project } from './content/projects';
-import { profile } from './content/profile';
-import { questLabels } from './content/quests';
-import { seedNotes, type Note, type NoteColor, type Stroke } from './content/notes';
-import FileStack from './components/FileStack';
-import { drawingIsWithinLimit, serializeDrawing } from './lib/archiveMath';
-import { fromRow, getGuestbookClient } from './lib/guestbook';
-const Snake = lazy(() => import('./components/Snake'));
+import { useEffect, useState } from 'react';
+import { AnimatePresence, MotionConfig } from 'framer-motion';
+import { experiments, projects } from './content/projects';
+import { makeSkyTexture } from './lib/sky';
+import About from './components/About';
+import Contact from './components/Contact';
+import FieldNotes from './components/FieldNotes';
+import Hero from './components/Hero';
+import TargetCursor from './components/TargetCursor';
+import SmoothScroll from './components/SmoothScroll';
+import Topbar from './components/Topbar';
+import WorkShelf from './components/WorkShelf';
+import SectionTimeline from './components/SectionTimeline';
+import Loader from './components/Loader';
+import { makeBadgeArt, type BadgeArt } from './lib/badgeArt';
 
-const storage = <T,>(key: string, fallback: T): T => { try { return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback; } catch { return fallback; } };
-function App() {
-  const [loading, setLoading] = useState(!sessionStorage.getItem('archive-loaded'));
-  const [selected, setSelected] = useState<Project | null>(null); const [notes, setNotes] = useState<Note[]>(() => storage('archive-notes', seedNotes));
-  const [quests, setQuests] = useState<string[]>(() => storage('archive-quests', [])); const [questOpen, setQuestOpen] = useState(false);
-  const [terminal, setTerminal] = useState(false); const [command, setCommand] = useState(''); const [output, setOutput] = useState('TYPE HELP FOR THE AVAILABLE COMMANDS.');
-  const [composer, setComposer] = useState(false); const [tab, setTab] = useState<'write' | 'draw'>('write'); const [name, setName] = useState(''); const [message, setMessage] = useState(''); const [noteColor, setNoteColor] = useState<NoteColor>('rose');
-  const [drawing, setDrawing] = useState<Stroke[]>([]); const [badgeFlip, setBadgeFlip] = useState(false); const [toast, setToast] = useState(''); const [game, setGame] = useState(false); const [finale, setFinale] = useState(false);
-  const [brushColor, setBrushColor] = useState('#0E0E10'); const [brushWidth, setBrushWidth] = useState(3); const dragControls = useDragControls();
-  const canvas = useRef<HTMLCanvasElement>(null); const drawingNow = useRef(false); const bugs = useRef(0); const konami = useRef<string[]>([]);
-  useEffect(() => { const lenis = new Lenis({ duration: 1.05, easing: (t) => Math.min(1, 1.001 - 2 ** (-10 * t)), smoothWheel: true }); let frame = 0; const raf = (time: number) => { lenis.raf(time); frame = requestAnimationFrame(raf); }; frame = requestAnimationFrame(raf); return () => { cancelAnimationFrame(frame); lenis.destroy(); }; }, []);
-  const done = (id: string) => setQuests((old) => old.includes(id) ? old : [...old, id]);
-  useEffect(() => { localStorage.setItem('archive-quests', JSON.stringify(quests)); if (quests.length === 5 && !localStorage.getItem('archive-finale')) { setFinale(true); localStorage.setItem('archive-finale', '1'); } }, [quests]);
-  useEffect(() => { localStorage.setItem('archive-notes', JSON.stringify(notes)); }, [notes]);
-  useEffect(() => { let removeChannel: (() => void) | undefined; let live = true; void getGuestbookClient().then(async (client) => { if (!client || !live) return; const { data } = await client.from('notes').select('*').eq('hidden', false).order('created_at', { ascending: false }).limit(60); if (data && live) setNotes((old) => [...data.map((row) => fromRow(row)), ...old.filter((note) => note.id.startsWith('seed-'))].slice(0, 60)); const channel = client.channel('archive-wall').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notes', filter: 'hidden=eq.false' }, (payload) => { const note = fromRow(payload.new as Record<string, unknown>); setNotes((old) => old.some((item) => item.id === note.id) ? old : [note, ...old].slice(0, 60)); }).subscribe(); removeChannel = () => { void client.removeChannel(channel); }; }); return () => { live = false; removeChannel?.(); }; }, []);
-  useEffect(() => { const onKey = (e: KeyboardEvent) => { if (e.key === '`' && !e.repeat) setTerminal((v) => !v); const seq = ['ArrowUp','ArrowUp','ArrowDown','ArrowDown','ArrowLeft','ArrowRight','ArrowLeft','ArrowRight','b','a']; if (e.key.startsWith('Arrow') || ['b','a'].includes(e.key.toLowerCase())) { konami.current = [...konami.current, e.key.length === 1 ? e.key.toLowerCase() : e.key].slice(-10); if (konami.current.join('|') === seq.join('|')) { document.body.classList.add('bliss'); done('konami'); setTimeout(() => document.body.classList.remove('bliss'), 20000); } } if (e.key === 'Escape') { setSelected(null); setComposer(false); setTerminal(false); setGame(false); } }; addEventListener('keydown', onKey); return () => removeEventListener('keydown', onKey); }, []);
-  useEffect(() => { const hash = () => { const slug = location.hash.match(/^#\/(?:work|sandbox)\/(.+)$/)?.[1]; if (slug) setSelected([...projects, ...experiments].find((p) => p.slug === slug) ?? null); else setSelected(null); }; addEventListener('hashchange', hash); hash(); return () => removeEventListener('hashchange', hash); }, []);
-  const open = (item: Project) => { history.pushState({ archive: true }, '', `#/${item.kind === 'work' ? 'work' : 'sandbox'}/${item.slug}`); setSelected(item); };
-  const close = useCallback(() => { if (location.hash) history.pushState({}, '', location.pathname + location.search); setSelected(null); }, []);
-  useEffect(() => { const back = () => setSelected(null); addEventListener('popstate', back); return () => removeEventListener('popstate', back); }, []);
-  useEffect(() => { const panel = document.querySelector<HTMLElement>('[role="dialog"]'); if (!panel) return; panel.querySelector<HTMLElement>('button, a, input, textarea')?.focus(); const trap = (e: KeyboardEvent) => { if (e.key !== 'Tab') return; const items = panel.querySelectorAll<HTMLElement>('button:not([disabled]),a[href],input:not([disabled]),textarea:not([disabled])'); const first = items[0], last = items[items.length - 1]; if (e.shiftKey && (document.activeElement === first || !panel.contains(document.activeElement))) { e.preventDefault(); last?.focus(); } else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); } }; addEventListener('keydown', trap); return () => removeEventListener('keydown', trap); }, [selected, composer, game]);
-  useEffect(() => { if (loading) { const t = setTimeout(() => { sessionStorage.setItem('archive-loaded', '1'); setLoading(false); }, 1100); return () => clearTimeout(t); } return; }, [loading]);
-  const sendNote = async () => { if ((!message.trim() && drawing.length === 0) || (localStorage.getItem('archive-last-note') && Date.now() - Number(localStorage.getItem('archive-last-note')) < 60000)) { setToast('Leave a line or a drawing first. The desk accepts one note each minute.'); return; }
-    if (/idiot|stupid|hate|fuck/i.test(message)) { setToast('That note was returned to sender.'); return; }
-    if (!drawingIsWithinLimit(drawing)) { setToast('That drawing is too large. Try fewer strokes.'); return; }
-    const note: Note = { id: crypto.randomUUID(), name: name.slice(0,24) || 'ANONYMOUS', message: message.slice(0,280) || '[DRAWING]', color: noteColor, createdAt: new Date().toISOString(), drawing: drawing.length ? drawing : undefined, x: 5 + Math.random() * 65, y: 5 + Math.random() * 58 };
-    let stored = false; try { const client = await getGuestbookClient(); if (client) { const { error } = await client.from('notes').insert({ name: note.name, message: note.message, color: note.color, drawing: note.drawing ? JSON.parse(serializeDrawing(note.drawing)) : null }); if (!error) stored = true; } } catch { /* Keep the offline wall available when the backend cannot be reached. */ }
-    if (!stored) setNotes((prev) => [note, ...prev].slice(0, 60)); localStorage.setItem('archive-last-note', String(Date.now())); setMessage(''); setName(''); setDrawing([]); setComposer(false); setToast(stored ? 'NOTE FILED.' : 'NOTE FILED LOCALLY.'); setTimeout(() => setToast(''), 2200);
-  };
-  const pos = (e: React.PointerEvent<HTMLCanvasElement>) => { const box = e.currentTarget.getBoundingClientRect(); return [((e.clientX - box.left) / box.width) * 600, ((e.clientY - box.top) / box.height) * 300] as [number,number]; };
-  const drawStart = (e: React.PointerEvent<HTMLCanvasElement>) => { e.currentTarget.setPointerCapture(e.pointerId); drawingNow.current = true; setDrawing((d) => [...d, { color: brushColor, width: brushWidth, points: [pos(e)] }]); };
-  const drawMove = (e: React.PointerEvent<HTMLCanvasElement>) => { if (!drawingNow.current) return; const point = pos(e); setDrawing((d) => d.map((s, i) => i === d.length - 1 ? { ...s, points: [...s.points, point] } : s)); const ctx = canvas.current?.getContext('2d'); if (ctx) { const prev = drawing.at(-1)?.points.at(-1); if (prev) { ctx.strokeStyle = drawing.at(-1)?.color ?? brushColor; ctx.lineWidth = drawing.at(-1)?.width ?? brushWidth; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(prev[0] * (canvas.current!.width/600), prev[1] * (canvas.current!.height/300)); ctx.lineTo(point[0] * (canvas.current!.width/600), point[1] * (canvas.current!.height/300)); ctx.stroke(); } } };
-  const runCommand = (e: React.FormEvent) => { e.preventDefault(); const c = command.trim().toLowerCase(); setOutput(c === 'help' ? 'HELP · WHOAMI · LS · OPEN <SLUG> · THEME · PLAY SNAKE · SUDO HIRE ME' : c === 'whoami' ? 'ANVI / CS UNDERGRADUATE / AHMEDABAD' : c === 'ls' ? [...projects,...experiments].map((p)=>p.slug).join('  ') : c === 'theme' ? 'INK, PAPER, COBALT. FILED.' : c === 'play snake' ? 'OPEN THE UNINDEXED FILE IN SANDBOX.' : c === 'sudo hire me' ? 'PERMISSION GRANTED. PAPERWORK IN MOTION.' : c.startsWith('open ') ? `FILE ${c.slice(5)} NOT FOUND IN THIS TERMINAL.` : 'NO SUCH COMMAND. THE TERMINAL IS NOT IMPRESSED.'); if (c === 'play snake') setGame(true); if (c === 'sudo hire me') done('terminal'); if (c.startsWith('open ')) { const p = [...projects,...experiments].find((x)=>x.slug===c.slice(5)); if(p) open(p); } setCommand(''); };
-  const clickBug = () => { bugs.current += 1; if (bugs.current >= 3) done('bugs'); };
-  return <MotionConfig reducedMotion="user"><>
-    <div className="grain" aria-hidden="true" />
-    <AnimatePresence>{loading && <motion.div className="loader" initial={{ opacity: 1 }} exit={{ opacity: 0 }}><div className="loader-paper"><span>ARCHIVE / INTAKE</span><span className="loader-line" /><b>ANVI TRIVEDI</b></div><button onClick={() => { sessionStorage.setItem('archive-loaded','1'); setLoading(false); }}>SKIP INTRO ↗</button></motion.div>}</AnimatePresence>
-    <nav className="topbar"><button className="tiny-trigger" onClick={() => setTerminal(true)} aria-label="Open terminal">M_1</button><a className="brandmark" href="#top" aria-label="The Archive home">A<span>·</span></a><div className="nav-links"><a href="#work">Work</a><a href="#sandbox">Sandbox</a><a href="#about">About</a><a href="#wall">Wall</a><a href="#contact">Contact</a><button className="quest-chip" onClick={() => setQuestOpen(!questOpen)}>SIDE QUESTS {quests.length}/5</button></div></nav>
-    <main id="top">
-      <section className="hero section-pad"><div className="hero-index"><span>{profile.index}</span><span>{profile.location} · {profile.archiveDate}</span></div><div className="hero-copy"><p className="eyebrow">A WORKING COLLECTION OF SOFTWARE</p><h1>{profile.name.split(' ')[0]}<br/><i>{profile.name.split(' ').slice(1).join(' ')}</i></h1><p className="hero-tagline">Software engineer, still <em>in progress.</em></p><p className="hero-open"><span>STATUS / 02</span>{profile.openTo}</p></div><div className="hero-collage"><div className="blue-folder"><div className="folder-mini-tab">FIELD NOTES</div><span>INDEX<br/>014—B</span><b>WORK<br/>IN<br/>PROGRESS</b><small>FILED 2026</small></div><div className="hero-scrap">A small collection<br/>of things that work.</div><div className="hero-receipt">ARCHIVE RECEIPT<br/>01 PROJECTS<br/>04 EXPERIMENTS<br/><strong>KEEP LOOKING →</strong></div><button className="pixel-bug bug-one" onClick={clickBug} aria-label="Squash a pixel bug">▧</button><button className="pixel-bug bug-two" onClick={clickBug} aria-label="Squash a pixel bug">▧</button><button className="pixel-bug bug-three" onClick={clickBug} aria-label="Squash a pixel bug">▧</button></div><div className="hero-bottom"><span>SCROLL TO OPEN THE FILES</span><span>PAGE 01 / 08</span></div></section>
-      <section className="about section-pad" id="about"><header className="section-heading"><p className="eyebrow">01 / ABOUT</p><h2>A receipt for<br/><i>the work.</i></h2></header><div className="about-layout"><div className="receipt"><div className="receipt-head">THE DESK / ITEMIZED<br/>DATE: 14 JUN 2026<br/>CUSTOMER: ANVI</div><div className="receipt-rule"/><p><span>EDUCATION</span><b>{profile.education}</b></p><p><span>CURRENT FOCUS</span><b>{profile.focus}</b></p>{profile.highlights.map((x,i)=><p key={i}><span>NOTE 0{i+1}</span><b>{x}</b></p>)}<div className="receipt-rule"/><p className="receipt-total"><span>TOTAL / ONE-LINE PITCH</span><b>Build useful things. Leave them easier to understand.</b></p><a className="stamp-button" href={profile.resume} download>DOWNLOAD RÉSUMÉ <span>↓</span></a></div><div className="about-copy"><span className="mono-note">PERSONAL STATEMENT / 03 LINES</span><p>{profile.about}</p><span className="about-sig">— ANVI</span></div></div></section>
-      <FileStack id="work" title="Work, filed." label="02 / SELECTED WORK" items={projects} variant="main" open={open} />
-      <FileStack id="sandbox" title="Loose ends." label="03 / SANDBOX" items={experiments} variant="sandbox" open={(p)=>p.slug==='unindexed' ? setGame(true) : open(p)} />
-      <section className="wall section-pad" id="wall"><header className="section-heading"><p className="eyebrow">04 / THE WALL</p><h2>Leave a<br/><i>paper trail.</i></h2><button className="outline-button" onClick={()=>setComposer(true)}>+ LEAVE A NOTE</button></header><div className="wall-surface" style={{ minHeight: `${Math.max(490, Math.ceil(notes.length/4)*185)}px` }}>{notes.map((note,i)=><article key={note.id} className={`wall-note note-${note.color}`} style={{left:`${note.x ?? 5+(i%4)*23}%`,top:`${note.y ?? 5+Math.floor(i/4)*16}%`,transform:`rotate(${(i%5-2)*1.4}deg)`}} draggable onDragEnd={(e)=>{const n=e as unknown as DragEvent; const el=n.currentTarget as HTMLElement; const rect=el.parentElement!.getBoundingClientRect(); setNotes((all)=>all.map((it)=>it.id===note.id?{...it,x:Math.max(0,((n.clientX-rect.left)/rect.width)*85),y:Math.max(0,((n.clientY-rect.top)/rect.height)*80)}:it));}}><span className="note-tape"/><small>{note.name} / {new Date(note.createdAt).toLocaleDateString('en',{month:'short',year:'numeric'})}</small><p>{note.message}</p>{note.drawing?.map((s,j)=><svg key={j} viewBox="0 0 600 300"><polyline points={s.points.map((x)=>x.join(',')).join(' ')} fill="none" stroke={s.color} strokeWidth={s.width} strokeLinecap="round" strokeLinejoin="round"/></svg>)}</article>)}</div><p className="wall-caption">LOCAL WALL / NOTES STAY ON THIS DEVICE WITHOUT DATABASE CREDENTIALS</p></section>
-      <section className="contact section-pad" id="contact"><header className="section-heading"><p className="eyebrow">05 / CONTACT</p><h2>Visitor<br/><i>pass.</i></h2></header><div className="contact-layout"><button className={`lanyard-wrap ${badgeFlip?'flipped':''}`} onClick={()=>{setBadgeFlip(!badgeFlip);done('badge');}} aria-label="Flip visitor pass"><div className="lanyard-strap">OPEN TO SDE INTERNSHIPS · OPEN TO SDE INTERNSHIPS ·</div><div className="badge"><div className="badge-front"><small>VISITOR PASS / 014-B</small><strong>{profile.name}</strong><span>SDE INTERN CANDIDATE / 2027</span><i>ARCHIVE<br/>ACCESS</i><div className="barcode">▥ ▥ ▤ ▥ ▦ ▤ ▥</div></div><div className="badge-back"><small>RETURN TO FRONT DESK</small><b>ANVI / CONTACT</b><span>GITHUB · LINKEDIN</span><span>QR / TODO SITE URL</span></div></div></button><div className="contact-info"><p className="contact-lede">Have a file that needs a second set of eyes?</p><a href={`mailto:${profile.email}`} className="contact-email">{profile.email}</a><div className="contact-links"><button onClick={async()=>{await navigator.clipboard?.writeText(profile.email);setToast('ADDRESS COPIED.');}}>COPY EMAIL ↗</button><a href={profile.linkedin} target="_blank" rel="noreferrer">LINKEDIN ↗</a><a href={profile.github} target="_blank" rel="noreferrer">GITHUB ↗</a><a href={profile.resume} download>RÉSUMÉ ↓</a></div><p className="reply-time">REPLY TIME / USUALLY WITHIN A DAY</p></div></div></section>
-    </main><footer><span>FILES. DESIGN EXPLORATION / 2026</span><a href="#top">BACK TO TOP ↑</a><span>SIDE QUESTS {quests.length}/5</span></footer>
-    <AnimatePresence>{selected&&<motion.div className="window-backdrop" initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}} onMouseDown={(e)=>{if(e.target===e.currentTarget)close();}}><motion.section className="project-window" role="dialog" aria-modal="true" aria-labelledby="window-title" layoutId={`file-${selected.slug}`} drag dragListener={false} dragControls={dragControls} dragMomentum={false} onKeyDown={(e)=>{if(e.key==="Tab"){const nodes=e.currentTarget.querySelectorAll<HTMLElement>("button,a,input,textarea,[tabindex]:not([tabindex=\"-1\"])");const first=nodes[0],last=nodes[nodes.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}}}} initial={{y:80,scale:.93,rotateX:12}} animate={{y:0,scale:1,rotateX:0}} exit={{y:50,scale:.96}} transition={{duration:.38,ease:[.22,1,.36,1]}}><header className="window-titlebar"><span>⌁</span><b onPointerDown={(e)=>dragControls.start(e)}>{selected.slug}.file</b><button onClick={close} aria-label="Close window">×</button></header><div className="window-content"><p className="eyebrow">{selected.kind.toUpperCase()} / {selected.year} / {selected.color.toUpperCase()}</p><h2 id="window-title">{selected.title}</h2><p className="window-summary">{selected.oneLiner}</p>{selected.slug==='unindexed'?<Suspense fallback={<p>OPENING FILE…</p>}><Snake onWin={()=>done('snake')}/></Suspense>:<img className="window-cover" src={selected.cover} alt={`${selected.title} typographic cover`} loading="lazy"/>}<div className="project-facts"><div><span>01 / PROBLEM</span><p>{selected.problem}</p></div><div><span>02 / BUILT</span><p>{selected.built}</p></div><div><span>03 / RESULT</span><p>{selected.result}</p></div></div><div className="project-meta"><span>{selected.role}</span><span>{selected.timeline}</span><span>{selected.team}</span></div><div className="project-tags">{selected.stack.map((s)=><span key={s}>{s}</span>)}</div><div className="window-actions">{selected.links.live&&<a href={selected.links.live} target="_blank" rel="noreferrer">LIVE ↗</a>}{selected.links.repo&&<a href={selected.links.repo} target="_blank" rel="noreferrer">GITHUB ↗</a>}<button onClick={()=>{const all=[...projects,...experiments]; const n=(all.indexOf(selected)+1)%all.length; open(all[n]!);}}>NEXT FILE →</button></div></div></motion.section></motion.div>}</AnimatePresence>
-    <AnimatePresence>{composer&&<motion.div className="window-backdrop" initial={{opacity:0}} animate={{opacity:1}} exit={{opacity:0}}><motion.div className="composer" role="dialog" aria-modal="true" aria-label="Write a wall note" initial={{y:40}} animate={{y:0}}><header className="window-titlebar"><b>wall-note.new</b><button onClick={()=>setComposer(false)}>×</button></header><div className="composer-tabs"><button className={tab==='write'?'selected':''} onClick={()=>setTab('write')}>WRITE</button><button className={tab==='draw'?'selected':''} onClick={()=>setTab('draw')}>DRAW</button></div>{tab==='write'?<><input value={name} maxLength={24} onChange={(e)=>setName(e.target.value)} placeholder="Name (optional)"/><textarea value={message} maxLength={280} onChange={(e)=>setMessage(e.target.value)} placeholder="Leave a short note…"/><div className="color-picks">{(['white','paper','rose','butter'] as NoteColor[]).map((c)=><button key={c} className={`swatch note-${c}`} aria-label={c} onClick={()=>setNoteColor(c)}/>)}</div></>:<><input value={name} maxLength={24} onChange={(e)=>setName(e.target.value)} placeholder="Name (optional)"/><canvas ref={canvas} width={600} height={300} onPointerDown={drawStart} onPointerMove={drawMove} onPointerUp={()=>drawingNow.current=false} /><div className="draw-controls"><button onClick={()=>{setDrawing((d)=>d.slice(0,-1)); const ctx=canvas.current?.getContext('2d');ctx?.clearRect(0,0,600,300);}}>UNDO</button><button onClick={()=>{setDrawing([]);canvas.current?.getContext('2d')?.clearRect(0,0,600,300);}}>CLEAR</button><span>MAX 40 KB / POINTER, TOUCH, PEN</span><span className="brush-options">{[2,4,7].map((w)=><button key={w} type="button" className={brushWidth===w?"picked":""} onClick={()=>setBrushWidth(w)} aria-label={`Brush size ${w}`}>•</button>)}{["#0E0E10","#2A4BE0","#C9452B"].map((c)=><button key={c} type="button" className="ink-choice" style={{backgroundColor:c}} onClick={()=>setBrushColor(c)} aria-label={`Ink ${c}`}/>)}</span></div></>}<input className="honeypot" tabIndex={-1} autoComplete="off" aria-hidden="true"/><button className="stamp-button" onClick={sendNote}>FILE NOTE ↓</button></motion.div></motion.div>}</AnimatePresence>
-    {questOpen&&<div className="quest-popover"><p className="eyebrow">SIDE QUESTS / FIELD INDEX</p>{questLabels.map((q,i)=><p key={q.id} className={quests.includes(q.id)?'complete':''}><span>{quests.includes(q.id)?'✓':`0${i+1}`}</span><b>{q.label}</b><small>{q.hint}</small></p>)}<button onClick={()=>setQuestOpen(false)}>CLOSE ×</button></div>}
-    <AnimatePresence>{terminal&&<motion.div className="terminal-drawer" initial={{x:-400}} animate={{x:0}} exit={{x:-400}}><button className="terminal-close" onClick={()=>setTerminal(false)}>CLOSE ×</button><p>ARCHIVE TERMINAL / M_1</p><pre>{output}</pre><form onSubmit={runCommand}><label>&gt; <input autoFocus value={command} onChange={(e)=>setCommand(e.target.value)} /></label></form></motion.div>}</AnimatePresence>
-    {game&&<div className="window-backdrop"><section className="project-window" role="dialog" aria-modal="true" aria-label="Unindexed snake game"><header className="window-titlebar"><b>unindexed.file</b><button onClick={()=>setGame(false)}>×</button></header><div className="window-content"><p className="eyebrow">A SMALL GAME / SIDE QUEST 03</p><h2>UNINDEXED</h2><Suspense fallback={<p>LOADING…</p>}><Snake onWin={()=>done('snake')}/></Suspense><button className="outline-button" onClick={()=>setGame(false)}>CLOSE FILE</button></div></section></div>}
-    {toast&&<div className="toast" role="status">{toast}</div>}
-    <AnimatePresence>{finale&&<motion.div className="finale" initial={{y:-180,rotate:2}} animate={{y:0,rotate:0}}><button onClick={()=>setFinale(false)}>×</button><span>ARCHIVE / CONGRATULATIONS</span><b>ALL FIVE FILES FOUND.</b><a href={profile.resume} download>YOUR NEXT FILE: RÉSUMÉ ↓</a><a href={`mailto:${profile.email}`}>LET'S TALK ↗</a></motion.div>}</AnimatePresence>
-  </></MotionConfig>;
+export default function App() {
+  const [skyTexture, setSkyTexture] = useState('');
+  const [skyReady, setSkyReady] = useState(false);
+  const [badgeReady, setBadgeReady] = useState(false);
+  const [badgeArt, setBadgeArt] = useState<BadgeArt | null>(null);
+  const [assetsReady, setAssetsReady] = useState(false);
+  const [pageVisible, setPageVisible] = useState(false);
+  const [darkSky, setDarkSky] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void Promise.all([makeBadgeArt(window.location.origin), document.fonts.ready]).then(async ([art]) => {
+      await Promise.all([art.front, art.back, art.strap].map((source) => new Promise<void>((resolve) => {
+        const image = new Image();
+        image.onload = () => resolve();
+        image.onerror = () => resolve();
+        image.src = source;
+      })));
+      if (active) { setBadgeArt(art); setBadgeReady(true); }
+    }).catch(() => { if (active) setBadgeReady(true); });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (skyReady && badgeReady) setAssetsReady(true);
+  }, [skyReady, badgeReady]);
+
+  useEffect(() => {
+    const appRoot = document.getElementById('root');
+    if (!appRoot) return;
+
+    let frame = 0;
+    let firstTexture = true;
+    const updateSky = () => {
+      frame = 0;
+      const pageWidth = Math.max(appRoot.clientWidth, window.innerWidth, 1);
+      const pageHeight = Math.max(appRoot.scrollHeight, window.innerHeight);
+      const textureWidth = Math.max(28, Math.ceil(pageWidth / 12));
+      const textureHeight = Math.max(54, Math.ceil((textureWidth * pageHeight) / pageWidth));
+      const now = new Date();
+      const localHour = now.getHours() + now.getMinutes() / 60;
+      setDarkSky(localHour < 5 || localHour >= 19.5);
+      const sky = makeSkyTexture('sandbox', textureWidth, textureHeight, now);
+      setSkyTexture(sky);
+      if (firstTexture) {
+        firstTexture = false;
+        const image = new Image();
+        image.onload = () => setSkyReady(true);
+        image.onerror = () => setSkyReady(true);
+        image.src = sky;
+      }
+    };
+
+    const scheduleSkyUpdate = () => {
+      if (!frame) frame = requestAnimationFrame(updateSky);
+    };
+    const observer = new ResizeObserver(scheduleSkyUpdate);
+    observer.observe(appRoot);
+    window.addEventListener('resize', scheduleSkyUpdate);
+    const skyTimer = window.setInterval(scheduleSkyUpdate, 60_000);
+    updateSky();
+
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', scheduleSkyUpdate);
+      window.clearInterval(skyTimer);
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, []);
+
+  return (
+    <MotionConfig reducedMotion="user">
+      <SmoothScroll>
+        <div className={`portfolio-content${pageVisible ? ' is-ready' : ''}`} data-sky-tone={darkSky ? 'dark' : 'light'} aria-hidden={!pageVisible}>
+        <div className="page-background" aria-hidden="true">
+          {skyTexture && (
+            <img className="page-background__image" src={skyTexture} alt="" draggable={false} />
+          )}
+        </div>
+        <Topbar />
+        <SectionTimeline />
+        <main>
+          <Hero badgeArt={badgeArt} darkSky={darkSky} />
+          <About />
+          <WorkShelf items={projects} />
+          <FieldNotes items={experiments} />
+          <Contact />
+        </main>
+        <TargetCursor />
+        </div>
+        <AnimatePresence>{!pageVisible && <Loader ready={assetsReady} onDone={() => setPageVisible(true)} />}</AnimatePresence>
+      </SmoothScroll>
+    </MotionConfig>
+  );
 }
-export default App;

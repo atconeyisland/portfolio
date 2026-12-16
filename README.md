@@ -1,28 +1,26 @@
-﻿# The Archive
+# Anvi Trivedi — Portfolio
 
-A personal portfolio built as a desk of working files. Replace the `TODO` content with your own project facts, contact links, résumé, and live domain before publishing.
+A recruiter-first portfolio with an editorial archive visual language. The opening leads with the candidate and selected work; optional field notes hold a few small interactions for visitors who want to explore.
 
-## Setup
+## Run locally
 
-1. Install Node.js 20.19+ (or 22.12+).
-2. Run `npm install`, then `npm run dev`.
-3. Replace the TODO content in `src/content/*.ts`, add `public/resume.pdf`, and update the URLs in `index.html`, `public/robots.txt`, `public/sitemap.xml`, and `public/og-image.svg`.
-4. Optional guestbook backend: copy `.env.example` to `.env`, set `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`, then apply `supabase/schema.sql` in Supabase. Without credentials, notes persist in local storage.
-5. Run `npm run build`, `npm run lint`, and `npm test` before deploying to Vercel.
+1. Use Node.js 20.19+ or 22.12+.
+2. Run `npm install` and `npm run dev`.
+3. Update `src/content/profile.ts` with the public email, LinkedIn URL, résumé path, availability, location, and any preferred wording before publishing.
+4. Review project facts in `src/content/projects.ts`; add verified role, team, timeline, and repository links where available.
+5. Set the production domain in the sitemap and crawler configuration when the final domain is known.
 
-## Project structure
+## Structure
 
-- `src/content/`: typed profile, project, guestbook seed, and quest content.
-- `src/components/FileStack.tsx`: shared Work/Sandbox stack.
-- `src/components/Snake.tsx`: lazy loaded keyboard/touch Snake mini-game.
-- `src/lib/`: stack math, drawing serialization, and optional Supabase guestbook client.
-- `public/covers/`: typographic placeholder cover SVGs.
-- `docs/design/`: supplied visual references, preserved in place.
+- `src/content/`: profile and project copy.
+- `src/components/WorkShelf.tsx`: fast-scan project index.
+- `src/components/ProjectWindow.tsx`: accessible project detail dialog.
+- `src/components/FieldNotes.tsx`: color, constellation, memory, and crossword interactions.
+- `src/components/Contact.tsx`: direct contact links and optional Snake detour.
+- `src/styles.css`: responsive layout, paper-and-ink palette, and motion styling.
 
-## Status and implementation notes
+The email, LinkedIn, résumé, location, education, and availability fields are intentionally blank until the owner supplies the details to publish. The current page only links to the verified GitHub profile and the Indic NMT repository. The project outcomes are included only where a source provides them. No canonical URL or sitemap is configured yet because the final domain is unknown.
 
-The content stubs are visibly marked `TODO`; the portfolio is a working starting point, not ready to publish with its placeholder contact/project data. The wall supports local persistence and optional Supabase reads, inserts, and realtime inserts; apply the supplied schema to enable it.
+## Build
 
-The prompt ended with `[PASTE THE ENTIRE LANYARD DOC YOU SENT ME HERE]`, so the requested React Bits source was not present. The Contact area uses an accessible CSS visitor badge with a static flip interaction. It does not load Three.js. The QR destination and all personal URLs still need a real public site/contact address.
-
-The implementation uses one global stylesheet rather than CSS Modules. Playwright/browser tooling was not available, so viewport screenshots and visual Lighthouse scores were not produced. Build, lint, and unit tests were run locally.
+Run `npm run build` to type-check and create the production bundle.
